@@ -14,7 +14,7 @@ import 'capture_file_cleanup_stub.dart'
 const _configuredBrainUrl = String.fromEnvironment('BRAIN_URL');
 const _ink = Color(0xFF101713);
 const _panel = Color(0xE61A261F);
-const _maxUploadWidth = 640;
+const _maxUploadWidth = 512;
 const _liveAnalysisInterval = Duration(milliseconds: 175);
 const _detectionRequestTimeout = Duration(seconds: 30);
 const _boxSmoothing = 0.7;
@@ -252,15 +252,10 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
   }
 
   Future<void> _startCamera(int index) async {
-    final resolutionPreset =
-        kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
-        ? ResolutionPreset.medium
-        : ResolutionPreset.high;
     final controller = CameraController(
       _cameras[index],
-      // Medium avoids a 16:9 crop on iPhone Safari; other platforms keep the
-      // sharper preset. Linux inference uploads are resized separately.
-      resolutionPreset,
+      // Medium reduces capture and upload latency; detector input is 512 px.
+      ResolutionPreset.medium,
       enableAudio: false,
     );
     if (!mounted) {

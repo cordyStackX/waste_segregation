@@ -210,7 +210,7 @@ Example `/predict` response:
 }
 ```
 
-Set `WASTE_CONFIDENCE` and `WASTE_IMAGE_SIZE` to tune inference. Defaults are 0.35 confidence and 640-pixel inference size. The first prediction after starting Python can take longer while the model warms up; the Flutter request timeout is 30 seconds.
+Set `WASTE_CONFIDENCE` and `WASTE_IMAGE_SIZE` to tune inference. Defaults are 0.35 confidence and 512-pixel inference size. Flutter captures at medium resolution and resizes uploads to 512 pixels to reduce analysis latency. The first prediction after starting Python can take longer while the model warms up; the Flutter request timeout is 30 seconds.
 
 ### Improving accuracy
 
