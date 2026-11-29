@@ -55,6 +55,10 @@ chmod +x setup.sh run.sh
 
 Overrides go before the command, for example `ANDROID_DEVICE=<phone-id> ./run.sh --build --android`, `APP_URL=https://host/app/ ./run.sh app`, `PORT=/dev/ttyUSB0 ./run.sh arduino upload`, or `WASTE_ARDUINO_PORT=/dev/ttyUSB0 ./run.sh all`. When a board is detected, `all` checks it with `PING` but does not flash it; without a board, it starts the API without servo control. `all` does not launch Flutter. Flask serves the HTML camera app at `/app/` and its iframe wrapper at `/shell/`; Android displays `/app/` in the Flutter WebView. Run `./run.sh help` for the full list.
 
+### Arduino on WSL 2
+
+The Arduino must be attached to WSL separately with `usbipd` from Windows PowerShell. Check `usbipd list`; if the board is only shared, attach it with `usbipd attach --wsl --busid <BUSID>` (bind it once first if needed). In WSL, check the assigned serial path with `ls -l /dev/ttyACM* /dev/ttyUSB*` or `arduino-cli board list`. Set `WASTE_ARDUINO_PORT=/dev/ttyUSB0` to explicitly select the path shown on your system when starting `./run.sh server` or `./run.sh all`. Without the override, the server auto-detects one Arduino-compatible USB serial device, including `/dev/ttyACM*` and `/dev/ttyUSB*`. After the startup `PING` receives `PONG`, the server sends `CLOSE:ALL`; the existing Arduino status panel reports `CLOSE:ALL` only after the firmware acknowledges it. That acknowledgement means the firmware issued the 0-degree commands, not that physical movement was sensed. Verify startup by watching all three horns/linkages move to the closed position; if they do not, check the external servo supply and shared ground.
+
 ---
 
 ## How it works
@@ -307,7 +311,7 @@ Text commands, one per line, at **9600 baud**.
 |---|---|---|
 | Arduino → Brain | `READY` | Sent at power-on |
 | Brain → Arduino | `PING` | Connection check. Reply: `PONG` |
-| Brain → Arduino | `OPEN:BIO` | Open biodegradable lid; auto-closes after 1.8 seconds. Reply: `OK:OPEN:BIO` |
+| Brain → Arduino | `OPEN:BIO` | Open biodegradable lid. Reply: `OK:OPEN:BIO` |
 | Brain → Arduino | `OPEN:NONBIO` | Open non-biodegradable lid; reply: `OK:OPEN:NONBIO` |
 | Brain → Arduino | `OPEN:RESIDUAL` | Open residual/special-waste lid; reply: `OK:OPEN:RESIDUAL` |
 | Brain → Arduino | `CLOSE:BIO`, `CLOSE:NONBIO`, `CLOSE:RESIDUAL` | Close the selected lid |
@@ -324,7 +328,7 @@ Type `PING` (expect `PONG`), then `OPEN:BIO`, `OPEN:NONBIO`, and `OPEN:RESIDUAL`
 
 ### Python API and automatic servo trigger
 
-The Arduino Uno does not make HTTP requests itself. Flutter sends each camera frame to `POST /predict`; Flask runs YOLO and sends the matching `OPEN:*` command over USB serial when a bin detection is at least 70% confident for two consecutive predictions. Each bin is tracked independently. Python sends a matching `CLOSE:*` command after two seconds; the firmware also has its own 1.8-second auto-close. It requires eight consecutive predictions without a qualifying detection for that bin before re-arming, and applies an 8-second cooldown per bin.
+The Arduino Uno does not make HTTP requests itself. Flutter sends each camera frame to `POST /predict`; Flask runs YOLO and sends the matching `OPEN:*` command over USB serial when a bin detection is at least 60% confident in one prediction. Each bin is tracked independently and receives only one open command while its qualifying detection remains present. Once that bin's confidence drops below 60% or it disappears, Python starts a five-second timer; qualifying detections during the countdown cancel it and keep the lid open. After five continuous seconds below threshold, Python sends the matching `CLOSE:*` command. The firmware does not auto-close, so the lid remains at 90° until Python sends that close command.
 
 The Python server auto-detects one connected Arduino-compatible USB serial board. No `arduino-cli` is needed at runtime; `arduino-cli` is only for compiling or uploading the firmware. To choose a port explicitly when more than one serial device is connected, set:
 
@@ -332,15 +336,15 @@ The Python server auto-detects one connected Arduino-compatible USB serial board
 WASTE_ARDUINO_PORT=/dev/ttyACM0 ./run.sh server
 ```
 
-On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. On startup, all servos move to 0° (closed); a lid opens to 90°. The firmware closes lids after 1.8 seconds, and Python sends a backup close command after two seconds. Per-bin positions are set in `SERVO_OPEN_ANGLES` and `SERVO_CLOSED_ANGLES` in pin/bin order.
+On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. On startup, all servos move to the configured closed angles (0° by default); a detected bin opens its matching servo to the configured open angle (90° by default). Set `SERVO_OPEN_ANGLES` and `SERVO_CLOSED_ANGLES` in `arduino/arduino.ino`, in pin/bin order. Values from −10° to 180° are accepted. The Arduino Servo library clamps negative `write()` angles to 0°, so firmware maps angles itself and uses `writeMicroseconds()` with a per-servo 500–2400µs pulse range. This preserves the library's usual 0° (544µs) through 180° (2400µs) mapping; −10° maps to the bounded 500µs endpoint. Servo travel varies: test negative settings with the linkage unloaded, and raise `SERVO_MIN_PULSE_US` if the servo strains, hums, or reaches a mechanical stop. Do not configure angles below −10° or above 180°.
 
-Check the controller configuration and last action with. The response now includes each lid's confirmation count, pending command, and latched state, which helps distinguish a missed detection from a serial or servo problem:
+Check the controller configuration and last action with. Each bin reports `OPEN ACK` or `CLOSE ACK` only after the matching Arduino acknowledgement; it reports `SENDING` while a command is pending and `UNKNOWN` after a command or acknowledgement error. An acknowledgement confirms that firmware applied the angle command to the Servo library; it cannot confirm physical movement because the servos have no position-feedback sensors.
 
 ```bash
 curl http://127.0.0.1:5000/api/arduino/status
 ```
 
-Threshold and timing can be configured with `WASTE_SERVO_CONFIDENCE`, `WASTE_SERVO_CONFIRM_FRAMES`, `WASTE_SERVO_REARM_FRAMES`, `WASTE_SERVO_COOLDOWN`, and `WASTE_SERVO_CLOSE_SECONDS`.
+The defaults are a 60% servo threshold, one qualifying frame, no cooldown, and a five-second close delay. Threshold and timing can be configured with `WASTE_SERVO_CONFIDENCE`, `WASTE_SERVO_CONFIRM_FRAMES`, `WASTE_SERVO_COOLDOWN`, and `WASTE_SERVO_CLOSE_SECONDS`.
 
 Linux usually exposes the board as `/dev/ttyACM0` (or `/dev/ttyUSB0` for clones). On Arch your user must be in the `uucp` group: `sudo usermod -aG uucp $USER`, then log out and back in.
 

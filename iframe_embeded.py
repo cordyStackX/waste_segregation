@@ -37,11 +37,10 @@ CONFIDENCE = float(os.getenv("WASTE_CONFIDENCE", "0.35"))
 IMAGE_SIZE = int(os.getenv("WASTE_IMAGE_SIZE", "512"))
 ARDUINO_PORT = os.getenv("WASTE_ARDUINO_PORT")
 ARDUINO_BAUD = int(os.getenv("WASTE_ARDUINO_BAUD", "9600"))
-SERVO_CONFIDENCE = float(os.getenv("WASTE_SERVO_CONFIDENCE", "0.70"))
-SERVO_CONFIRM_FRAMES = int(os.getenv("WASTE_SERVO_CONFIRM_FRAMES", "2"))
-SERVO_REARM_FRAMES = int(os.getenv("WASTE_SERVO_REARM_FRAMES", "8"))
-SERVO_COOLDOWN_SECONDS = float(os.getenv("WASTE_SERVO_COOLDOWN", "8"))
-SERVO_CLOSE_SECONDS = float(os.getenv("WASTE_SERVO_CLOSE_SECONDS", "2.0"))
+SERVO_CONFIDENCE = float(os.getenv("WASTE_SERVO_CONFIDENCE", "0.60"))
+SERVO_CONFIRM_FRAMES = int(os.getenv("WASTE_SERVO_CONFIRM_FRAMES", "1"))
+SERVO_COOLDOWN_SECONDS = float(os.getenv("WASTE_SERVO_COOLDOWN", "0"))
+SERVO_CLOSE_SECONDS = float(os.getenv("WASTE_SERVO_CLOSE_SECONDS", "5.0"))
 SERVO_COMMAND_BY_BIN = {
     "biodegradable": "BIO",
     "non_biodegradable": "NONBIO",
@@ -95,8 +94,8 @@ function drawBoxes(items){window.currentDetections=items;ctx.clearRect(0,0,inner
 async function startCamera(){try{if(stream)stream.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:facing},width:{ideal:640},height:{ideal:480}}});video.srcObject=stream;await video.play();el('permission').classList.add('hidden');el('resultTitle').textContent='Looking for waste…';el('resultSubtitle').textContent='Camera ready · Python analysis';scheduleAnalysis(0)}catch(e){el('permission').classList.remove('hidden');el('cameraError').textContent=e.name==='NotAllowedError'?'Camera permission was denied. Allow camera access and try again.':`Could not start camera: ${e.message}`;el('resultTitle').textContent='Camera unavailable';el('resultSubtitle').textContent=e.message;el('spinner').classList.add('hidden')}}
 function scheduleAnalysis(delay=175){setTimeout(analyze,delay)}
 async function analyze(){if(paused||busy||!stream||!video.videoWidth){scheduleAnalysis(300);return}busy=true;el('spinner').classList.remove('hidden');el('pythonState').textContent='ANALYZING';try{const ratio=Math.min(1,512/video.videoWidth),w=Math.round(video.videoWidth*ratio),h=Math.round(video.videoHeight*ratio),frame=document.createElement('canvas');frame.width=w;frame.height=h;frame.getContext('2d').drawImage(video,0,0,w,h);const blob=await new Promise(resolve=>frame.toBlob(resolve,'image/jpeg',.72));if(!blob)throw Error('Could not encode camera frame');const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);let response;try{response=await fetch('/predict',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:blob,signal:controller.signal})}finally{clearTimeout(timeout)}if(!response.ok)throw Error(`Detector returned HTTP ${response.status}`);const data=await response.json();drawBoxes(data.detections||[]);const top=(data.detections||[])[0];el('resultTitle').textContent=top?({biodegradable:'Biodegradable',non_biodegradable:'Non-biodegradable',residual_special_waste:'Residual'}[top.bin]||top.label):'No waste item detected';el('resultSubtitle').textContent=top?`${(top.type||top.label).replaceAll('_',' ')} · ${Math.round(top.conf*100)}% confidence · ${data.detections.length} item(s)`:'Show a waste item to the camera.';el('pythonState').textContent='PYTHON ONLINE';el('pythonDot').className='dot green'}catch(e){el('pythonState').textContent='PYTHON OFFLINE';el('pythonDot').className='dot red';el('resultTitle').textContent='Detector not connected';el('resultSubtitle').textContent=e.name==='AbortError'?'Detector request timed out.':e.message}finally{busy=false;el('spinner').classList.add('hidden');scheduleAnalysis(175)}}
-function binState(value,confirmFrames){if(!value)return'UNKNOWN';if(value.pending)return'SENDING';if(value.latched)return'LATCHED';const count=Number(value.confirmations)||0;return count?`${count}/${confirmFrames} VERIFY`:'READY'}
-async function pollArduino(){try{const response=await fetch('/api/arduino/status',{cache:'no-store'});if(!response.ok)throw Error(`Status returned HTTP ${response.status}`);const s=await response.json();const connected=s.connected===true;el('arduinoState').textContent=connected?'CONNECTED':'NO SIGNAL';el('arduinoState').className=connected?'green':'error';const bins=s.bins||{};el('bioState').textContent=binState(bins.biodegradable,s.confirm_frames);el('nonbioState').textContent=binState(bins.non_biodegradable,s.confirm_frames);el('residualState').textContent=binState(bins.residual_special_waste,s.confirm_frames);const error=s.last_error;el('arduinoLast').textContent=error|| (s.last_action?`Last signal: ${s.last_action}${s.port?` · ${s.port}`:''}`:s.port?`Signal ready · ${s.port}`:'Waiting for first Arduino signal');el('arduinoLast').classList.toggle('error',!!error);if(hasArduinoStatus){if(s.last_action&&s.last_action!==lastAction)toast(`Arduino acknowledged ${s.last_action}`);else if(error&&error!==lastError)toast(`Arduino signal error: ${error}`,true);else if(connected&&!window.lastArduinoConnected)toast('Arduino signal connected')}lastAction=s.last_action||null;lastError=error||null;window.lastArduinoConnected=connected;hasArduinoStatus=true}catch(e){el('arduinoState').textContent='STATUS OFFLINE';el('arduinoState').className='error';el('arduinoLast').textContent=e.message;el('arduinoLast').classList.add('error')}}
+function binState(value){if(!value)return'UNKNOWN';if(value.pending)return'SENDING';return value.acknowledged_state==='OPEN'?'OPEN ACK':value.acknowledged_state==='CLOSED'?'CLOSE ACK':'UNKNOWN'}
+async function pollArduino(){try{const response=await fetch('/api/arduino/status',{cache:'no-store'});if(!response.ok)throw Error(`Status returned HTTP ${response.status}`);const s=await response.json();const connected=s.connected===true;el('arduinoState').textContent=connected?'CONNECTED':'NO SIGNAL';el('arduinoState').className=connected?'green':'error';const bins=s.bins||{};el('bioState').textContent=binState(bins.biodegradable);el('nonbioState').textContent=binState(bins.non_biodegradable);el('residualState').textContent=binState(bins.residual_special_waste);const error=s.last_error;el('arduinoLast').textContent=error|| (s.last_action?`Last signal: ${s.last_action}${s.port?` · ${s.port}`:''}`:s.port?`Signal ready · ${s.port}`:'Waiting for first Arduino signal');el('arduinoLast').classList.toggle('error',!!error);if(hasArduinoStatus){if(s.last_action&&s.last_action!==lastAction)toast(`Arduino acknowledged ${s.last_action}`);else if(error&&error!==lastError)toast(`Arduino signal error: ${error}`,true);else if(connected&&!window.lastArduinoConnected)toast('Arduino signal connected')}lastAction=s.last_action||null;lastError=error||null;window.lastArduinoConnected=connected;hasArduinoStatus=true}catch(e){el('arduinoState').textContent='STATUS OFFLINE';el('arduinoState').className='error';el('arduinoLast').textContent=e.message;el('arduinoLast').classList.add('error')}}
 el('pause').onclick=()=>{paused=!paused;el('pause').textContent=paused?'Resume scan':'Pause scan'};el('switch').onclick=()=>{facing=facing==='environment'?'user':'environment';startCamera()};el('retry').onclick=startCamera;el('permissionRetry').onclick=startCamera;el('settings').onclick=()=>toast('Camera runs on this device; Arduino status refreshes automatically.');window.addEventListener('resize',resizeCanvas);video.addEventListener('loadedmetadata',resizeCanvas);resizeCanvas();startCamera();pollArduino();setInterval(pollArduino,1000);
 </script>
 </body>
@@ -143,26 +142,39 @@ def find_arduino_port():
             port.manufacturer,
             port.product,
         ))).lower()
-        if any(token in description for token in (
-            "arduino", "usb serial", "ch340", "ch341", "cp210", "ftdi", "usb-serial"
-        )):
+        if port.device.startswith(("/dev/ttyACM", "/dev/ttyUSB")) or any(
+            token in description for token in (
+                "arduino", "usb serial", "ch340", "ch341", "cp210", "ftdi", "usb-serial"
+            )
+        ):
             candidates.append(port.device)
 
     if not candidates:
-        arduino_status["last_error"] = "No Arduino-compatible USB serial device found"
+        arduino_status["last_error"] = (
+            "No Arduino-compatible USB serial device found. Check "
+            "'ls -l /dev/ttyACM* /dev/ttyUSB*'; in WSL 2 attach the board with "
+            "usbipd, or set WASTE_ARDUINO_PORT to its exact /dev/ttyACM* or "
+            "/dev/ttyUSB* path."
+        )
         return None
     if len(candidates) > 1:
         arduino_status["last_error"] = (
-            "Multiple Arduino-compatible devices found; set WASTE_ARDUINO_PORT"
+            f"Multiple Arduino-compatible devices found ({', '.join(candidates)}); "
+            "set WASTE_ARDUINO_PORT to the intended device."
         )
         return None
     return candidates[0]
 servo_triggers = {
     bin_name: {
         "confirmations": 0,
-        "clear_frames": 0,
         "latched": False,
         "pending": False,
+        "pending_command": None,
+        "detected": False,
+        "close_timer": None,
+        "close_due": False,
+        "acknowledged_state": "UNKNOWN",
+        "last_acknowledged_action": None,
         "last_attempt": 0.0,
     }
     for bin_name in SERVO_COMMAND_BY_BIN
@@ -176,13 +188,19 @@ def send_arduino_command(command, bin_name):
     global arduino_serial
     port = find_arduino_port()
     if not port:
-        logger.error("Arduino serial link unavailable: no compatible port found")
+        logger.error(
+            "Arduino serial link unavailable: %s",
+            arduino_status.get("last_error", "no compatible port found"),
+        )
         arduino_status.update(
             connected=False,
             pending=False,
         )
         with trigger_lock:
-            servo_triggers[bin_name]["pending"] = False
+            trigger = servo_triggers[bin_name]
+            trigger["pending"] = False
+            trigger["pending_command"] = None
+            trigger["acknowledged_state"] = "UNKNOWN"
         return False
 
     arduino_status["pending"] = True
@@ -205,10 +223,11 @@ def send_arduino_command(command, bin_name):
             logger.info("Arduino TX %s (%s)", command, port)
             arduino_serial.write(f"{command}\n".encode("ascii"))
             arduino_serial.flush()
+            expected_reply = f"OK:{command}"
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 reply = arduino_serial.readline().decode("ascii", errors="ignore").strip()
-                if reply == f"OK:{command}":
+                if reply == expected_reply:
                     logger.info("Arduino signal OK: %s acknowledged %s", port, command)
                     arduino_status.update(
                         connected=True,
@@ -218,20 +237,54 @@ def send_arduino_command(command, bin_name):
                         last_error=None,
                     )
                     with trigger_lock:
-                        servo_triggers[bin_name]["latched"] = True
-                        servo_triggers[bin_name]["pending"] = False
-                    if command.startswith("OPEN:"):
-                        close_command = f"CLOSE:{command[5:]}"
-                        timer = threading.Timer(
-                            SERVO_CLOSE_SECONDS,
-                            send_arduino_command,
-                            args=(close_command, bin_name),
+                        trigger = servo_triggers[bin_name]
+                        trigger["latched"] = command.startswith("OPEN:")
+                        trigger["acknowledged_state"] = (
+                            "OPEN" if command.startswith("OPEN:") else "CLOSED"
                         )
-                        timer.daemon = True
-                        timer.start()
+                        trigger["last_acknowledged_action"] = command
+                        trigger["pending"] = False
+                        trigger["pending_command"] = None
+                        if command.startswith("CLOSE:"):
+                            trigger["close_due"] = False
+                        schedule_close = False
+                        close_now = False
+                        if command.startswith("OPEN:") and not trigger["detected"]:
+                            if trigger["close_due"]:
+                                trigger["close_due"] = False
+                                close_now = True
+                            else:
+                                schedule_close = True
+                        reopen = (
+                            command.startswith("CLOSE:")
+                            and trigger["detected"]
+                        )
+                        if reopen:
+                            trigger["pending"] = True
+                            trigger["pending_command"] = f"OPEN:{SERVO_COMMAND_BY_BIN[bin_name]}"
+                            trigger["last_attempt"] = time.monotonic()
+                        if close_now:
+                            trigger["pending"] = True
+                            trigger["pending_command"] = f"CLOSE:{SERVO_COMMAND_BY_BIN[bin_name]}"
+                    if schedule_close:
+                        schedule_servo_close(bin_name)
+                    if close_now:
+                        _start_arduino_command(
+                            f"CLOSE:{SERVO_COMMAND_BY_BIN[bin_name]}",
+                            bin_name,
+                        )
+                    if reopen:
+                        _start_arduino_command(
+                            f"OPEN:{SERVO_COMMAND_BY_BIN[bin_name]}",
+                            bin_name,
+                        )
                     return True
                 if reply.startswith("ERR:"):
                     raise RuntimeError(f"Arduino replied {reply}")
+                if reply.startswith("OK:"):
+                    raise RuntimeError(
+                        f"Arduino acknowledged {reply}, expected {expected_reply}"
+                    )
             raise TimeoutError(f"Arduino did not acknowledge {command}")
     except Exception as error:
         logger.exception("Arduino serial command %s failed: %s", command, error)
@@ -247,8 +300,68 @@ def send_arduino_command(command, bin_name):
             last_error=str(error),
         )
         with trigger_lock:
-            servo_triggers[bin_name]["pending"] = False
+            trigger = servo_triggers[bin_name]
+            trigger["pending"] = False
+            trigger["pending_command"] = None
+            trigger["acknowledged_state"] = "UNKNOWN"
         return False
+
+
+def _start_arduino_command(command, bin_name):
+    thread = threading.Thread(
+        target=send_arduino_command,
+        args=(command, bin_name),
+        daemon=True,
+    )
+    thread.start()
+
+
+def _close_servo_after_absence(bin_name):
+    command = f"CLOSE:{SERVO_COMMAND_BY_BIN[bin_name]}"
+    with trigger_lock:
+        trigger = servo_triggers[bin_name]
+        trigger["close_timer"] = None
+        if trigger["detected"]:
+            trigger["close_due"] = False
+            return
+        if trigger["pending_command"] == f"OPEN:{SERVO_COMMAND_BY_BIN[bin_name]}":
+            trigger["close_due"] = True
+            return
+        if not trigger["latched"] or trigger["pending"]:
+            return
+        trigger["pending"] = True
+        trigger["pending_command"] = command
+    logger.info(
+        "Arduino %s has been below %.0f%% confidence for %.1f seconds; sending %s",
+        bin_name,
+        SERVO_CONFIDENCE * 100,
+        SERVO_CLOSE_SECONDS,
+        command,
+    )
+    _start_arduino_command(command, bin_name)
+
+
+def schedule_servo_close(bin_name):
+    with trigger_lock:
+        trigger = servo_triggers[bin_name]
+        if (
+            trigger["detected"]
+            or (
+                not trigger["latched"]
+                and trigger["pending_command"] != f"OPEN:{SERVO_COMMAND_BY_BIN[bin_name]}"
+            )
+            or trigger["pending_command"] == f"CLOSE:{SERVO_COMMAND_BY_BIN[bin_name]}"
+            or trigger["close_timer"] is not None
+        ):
+            return
+        timer = threading.Timer(
+            SERVO_CLOSE_SECONDS,
+            _close_servo_after_absence,
+            args=(bin_name,),
+        )
+        timer.daemon = True
+        trigger["close_timer"] = timer
+    timer.start()
 
 
 def check_arduino_connection():
@@ -256,9 +369,13 @@ def check_arduino_connection():
     global arduino_serial
     port = find_arduino_port()
     if not port:
-        logger.warning("Arduino not detected; waste detection will run without lid control")
+        logger.warning(
+            "Arduino not detected: %s Waste detection will run without lid control.",
+            arduino_status.get("last_error", "no compatible port found"),
+        )
         return
 
+    ping_confirmed = False
     try:
         import serial
 
@@ -279,16 +396,68 @@ def check_arduino_connection():
             while time.monotonic() < deadline:
                 reply = arduino_serial.readline().decode("ascii", errors="ignore").strip()
                 if reply == "PONG":
+                    ping_confirmed = True
+                    logger.info("Arduino signal OK: %s replied PONG", port)
+                    break
+            if not ping_confirmed:
+                raise TimeoutError(f"Arduino on {port} did not reply to PING")
+
+            arduino_status.update(
+                connected=True,
+                port=port,
+                pending=True,
+                last_error=None,
+            )
+            logger.info("Commanding all Arduino servos to 0 degrees with CLOSE:ALL (%s)", port)
+            arduino_serial.write(b"CLOSE:ALL\n")
+            arduino_serial.flush()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                reply = arduino_serial.readline().decode("ascii", errors="ignore").strip()
+                if reply == "OK:CLOSE:ALL":
                     arduino_status.update(
                         connected=True,
                         port=port,
+                        pending=False,
+                        last_action="CLOSE:ALL",
                         last_error=None,
                     )
-                    logger.info("Arduino signal OK: %s replied PONG", port)
+                    with trigger_lock:
+                        for trigger in servo_triggers.values():
+                            close_timer = trigger["close_timer"]
+                            if close_timer is not None:
+                                close_timer.cancel()
+                            trigger.update(
+                                latched=False,
+                                pending=False,
+                                pending_command=None,
+                                detected=False,
+                                close_timer=None,
+                                close_due=False,
+                                acknowledged_state="CLOSED",
+                                last_acknowledged_action="CLOSE:ALL",
+                            )
+                    logger.info(
+                        "Arduino startup close command acknowledged on %s; "
+                        "all lids commanded to their 0-degree closed positions",
+                        port,
+                    )
                     return
-            raise TimeoutError(f"Arduino on {port} did not reply to PING")
+                if reply.startswith("ERR:"):
+                    raise RuntimeError(
+                        f"Arduino replied {reply} to startup CLOSE:ALL; "
+                        "servo positions are unconfirmed"
+                    )
+                if reply.startswith("OK:"):
+                    raise RuntimeError(
+                        f"Arduino acknowledged {reply}, expected OK:CLOSE:ALL"
+                    )
+            raise TimeoutError(
+                f"Arduino on {port} did not acknowledge startup CLOSE:ALL; "
+                "servo positions are unconfirmed"
+            )
     except Exception as error:
-        logger.exception("Arduino startup signal check failed: %s", error)
+        logger.exception("Arduino startup check or close command failed: %s", error)
         if arduino_serial is not None:
             try:
                 arduino_serial.close()
@@ -296,13 +465,19 @@ def check_arduino_connection():
                 pass
             arduino_serial = None
         arduino_status.update(
-            connected=False,
+            connected=ping_confirmed,
+            pending=False,
+            port=port,
             last_error=str(error),
         )
+        with trigger_lock:
+            for trigger in servo_triggers.values():
+                trigger["acknowledged_state"] = "UNKNOWN"
+                trigger["last_acknowledged_action"] = None
 
 
 def maybe_open_servo(detections):
-    """Trigger each lid only after stable, high-confidence bin detections."""
+    """Keep each lid open while its bin is detected; close after five clear seconds."""
     now = time.monotonic()
     detected_confidence = {
         bin_name: max(
@@ -312,18 +487,31 @@ def maybe_open_servo(detections):
         for bin_name in SERVO_COMMAND_BY_BIN
     }
     commands_to_send = []
+    bins_to_close = []
 
     with trigger_lock:
         for bin_name, command in SERVO_COMMAND_BY_BIN.items():
             trigger = servo_triggers[bin_name]
             if detected_confidence[bin_name] >= SERVO_CONFIDENCE:
-                trigger["confirmations"] += 1
-                trigger["clear_frames"] = 0
+                trigger["confirmations"] = min(
+                    trigger["confirmations"] + 1,
+                    SERVO_CONFIRM_FRAMES,
+                )
+                trigger["detected"] = True
+                trigger["close_due"] = False
+                close_timer = trigger["close_timer"]
+                if close_timer is not None:
+                    close_timer.cancel()
+                    trigger["close_timer"] = None
+                closing = trigger["pending_command"] == f"CLOSE:{command}"
+                if closing:
+                    continue
             else:
                 trigger["confirmations"] = 0
-                trigger["clear_frames"] += 1
-                if trigger["clear_frames"] >= SERVO_REARM_FRAMES:
-                    trigger["latched"] = False
+                trigger["detected"] = False
+                if trigger["latched"] or trigger["pending_command"] == f"OPEN:{command}":
+                    bins_to_close.append(bin_name)
+                continue
 
             if (
                 trigger["confirmations"] >= SERVO_CONFIRM_FRAMES
@@ -333,14 +521,13 @@ def maybe_open_servo(detections):
             ):
                 trigger["last_attempt"] = now
                 trigger["pending"] = True
+                trigger["pending_command"] = f"OPEN:{command}"
                 commands_to_send.append((bin_name, f"OPEN:{command}"))
 
+    for bin_name in bins_to_close:
+        schedule_servo_close(bin_name)
     for bin_name, command in commands_to_send:
-        threading.Thread(
-            target=send_arduino_command,
-            args=(command, bin_name),
-            daemon=True,
-        ).start()
+        _start_arduino_command(command, bin_name)
 
 
 def read_detections(result):
@@ -409,13 +596,17 @@ def api_arduino_status():
         "port": arduino_status.get("port") or ARDUINO_PORT,
         "servo_threshold": SERVO_CONFIDENCE,
         "confirm_frames": SERVO_CONFIRM_FRAMES,
-        "rearm_frames": SERVO_REARM_FRAMES,
         "cooldown_seconds": SERVO_COOLDOWN_SECONDS,
         "close_after_seconds": SERVO_CLOSE_SECONDS,
         "bins": {
             bin_name: {
                 "command": f"OPEN:{command}",
-                "latched": servo_triggers[bin_name]["latched"],
+                "acknowledged_state": servo_triggers[bin_name][
+                    "acknowledged_state"
+                ],
+                "last_acknowledged_action": servo_triggers[bin_name][
+                    "last_acknowledged_action"
+                ],
                 "pending": servo_triggers[bin_name]["pending"],
                 "confirmations": servo_triggers[bin_name]["confirmations"],
             }

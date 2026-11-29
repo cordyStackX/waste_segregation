@@ -926,17 +926,16 @@ class _ArduinoStatusPanel extends StatelessWidget {
     final lastAction = status?['last_action'];
     final bins = status?['bins'];
     final binStatuses = bins is Map<String, dynamic> ? bins : const {};
-    final confirmFrames = (status?['confirm_frames'] as num?)?.toInt() ?? 2;
-
     String binState(String name) {
       final value = binStatuses[name];
       if (value is! Map<String, dynamic>) return 'UNKNOWN';
       if (value['pending'] == true) return 'SENDING';
-      if (value['latched'] == true) return 'LATCHED';
-      final confirmations = (value['confirmations'] as num?)?.toInt() ?? 0;
-      return confirmations > 0
-          ? '$confirmations/$confirmFrames VERIFY'
-          : 'READY';
+      final acknowledgedState = value['acknowledged_state'];
+      return acknowledgedState == 'OPEN'
+          ? 'OPEN ACK'
+          : acknowledgedState == 'CLOSED'
+          ? 'CLOSE ACK'
+          : 'UNKNOWN';
     }
 
     return Container(
