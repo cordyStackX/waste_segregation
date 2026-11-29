@@ -105,7 +105,6 @@ case "$cmd" in
     (
       cd flutter
       flutter pub get
-      flutter build web -t lib/main_web.dart --base-href /shell/
       flutter build apk --release -t lib/main.dart
     )
     apk="flutter/build/app/outputs/flutter-apk/app-release.apk"

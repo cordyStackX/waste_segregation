@@ -130,6 +130,10 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
   Map<String, dynamic>? _arduinoStatus;
   Timer? _arduinoStatusTimer;
   bool _loadingArduinoStatus = false;
+  bool _hasArduinoStatus = false;
+  String? _lastArduinoAction;
+  String? _lastArduinoError;
+  bool _lastArduinoConnected = false;
   bool _paused = false;
   bool _analyzing = false;
   int _cameraIndex = 0;
@@ -222,7 +226,7 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
     super.initState();
     unawaited(_refreshArduinoStatus());
     _arduinoStatusTimer = Timer.periodic(
-      const Duration(seconds: 3),
+      const Duration(seconds: 1),
       (_) => unawaited(_refreshArduinoStatus()),
     );
     unawaited(_initializeCamera());
@@ -243,7 +247,39 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
       if (decoded is! Map<String, dynamic>) {
         throw const FormatException('Invalid Arduino status response.');
       }
-      if (mounted) setState(() => _arduinoStatus = decoded);
+      if (!mounted) return;
+
+      final connected = decoded['connected'] == true;
+      final action = decoded['last_action'] as String?;
+      final error = decoded['last_error'] as String?;
+      final notification = !_hasArduinoStatus
+          ? null
+          : action != null && action != _lastArduinoAction
+          ? 'Arduino acknowledged $action'
+          : error != null && error.isNotEmpty && error != _lastArduinoError
+          ? 'Arduino signal error: $error'
+          : connected && !_lastArduinoConnected
+          ? 'Arduino signal connected'
+          : null;
+
+      setState(() {
+        _arduinoStatus = decoded;
+        _hasArduinoStatus = true;
+        _lastArduinoAction = action;
+        _lastArduinoError = error;
+        _lastArduinoConnected = connected;
+      });
+      if (notification != null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(notification),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+      }
     } catch (error) {
       if (mounted) {
         setState(

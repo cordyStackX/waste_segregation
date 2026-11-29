@@ -47,20 +47,20 @@ chmod +x setup.sh run.sh
 | `./run.sh train` | Build the detection dataset, then train YOLO |
 | `./run.sh test photo.jpg` | Detect waste items in image files |
 | `./run.sh app` | Run the Flutter WebView shell on a connected phone |
-| `./run.sh --build --android` | Build the Flutter web app and Android WebView shell, then install on one phone |
+| `./run.sh --build --android` | Build the Android WebView shell, then install it on one phone |
 | `./run.sh all` | Python API and optional Arduino serial check; Flutter is not launched |
 | `./run.sh arduino compile` | Compile the sketch |
 | `./run.sh arduino upload` | Compile and upload (auto-detects the port) |
 | `./run.sh arduino monitor` | Serial monitor at 9600 baud |
 
-Overrides go before the command, for example `ANDROID_DEVICE=<phone-id> ./run.sh --build --android`, `APP_URL=https://host/app/ ./run.sh app`, `PORT=/dev/ttyUSB0 ./run.sh arduino upload`, or `WASTE_ARDUINO_PORT=/dev/ttyUSB0 ./run.sh all`. When a board is detected, `all` checks it with `PING` but does not flash it; without a board, it starts the API without servo control. `all` does not launch Flutter. The Android app displays the web app in its embedded WebView, and the Flutter web build offers an iframe shell for browser embedding. Run `./run.sh help` for the full list.
+Overrides go before the command, for example `ANDROID_DEVICE=<phone-id> ./run.sh --build --android`, `APP_URL=https://host/app/ ./run.sh app`, `PORT=/dev/ttyUSB0 ./run.sh arduino upload`, or `WASTE_ARDUINO_PORT=/dev/ttyUSB0 ./run.sh all`. When a board is detected, `all` checks it with `PING` but does not flash it; without a board, it starts the API without servo control. `all` does not launch Flutter. Flask serves the HTML camera app at `/app/` and its iframe wrapper at `/shell/`; Android displays `/app/` in the Flutter WebView. Run `./run.sh help` for the full list.
 
 ---
 
 ## How it works
 
-1. Flutter opens the device camera and captures frames.
-2. Flutter posts each JPEG to Python's `/predict` endpoint.
+1. The HTML camera app opens the device camera and captures frames.
+2. The page posts each JPEG to Python's `/predict` endpoint.
 3. Python runs the `waste_detailed-8` YOLO detector and maps each detected class to a bin.
 4. Python returns frame-sized bounding boxes, class names, confidence scores, and bin codes.
 5. Flutter draws the boxes over its preview and shows the predicted bin.
@@ -76,9 +76,8 @@ waste_segregation/
 ├── .github/workflows/       # CI/CD (python, flutter, arduino, release)
 ├── arduino/
 │   └── arduino.ino          # Controller sketch (folder and file names must match)
-├── flutter/                 # Flutter app (pubspec.yaml lives here)
-│   ├── lib/main.dart         # Android WebView shell
-│   └── lib/main_web.dart     # Browser iframe shell
+├── flutter/                 # Android Flutter WebView shell
+│   └── lib/main.dart
 ├── public/                  # Raw images, organized by category
 │   ├── biodegradable/
 │   │   ├── Food scraps/
@@ -95,7 +94,7 @@ waste_segregation/
 ├── train_detection.py       # Trains the detailed YOLO detector
 ├── test.py                  # Tests a YOLO model on image files
 ├── camera.py                # Live local OpenCV detection preview
-├── iframe_embeded.py        # Flask inference API: /health + /predict
+├── iframe_embeded.py        # Flask API and HTML camera app
 ├── setup.sh                 # One-time setup
 ├── run.sh                   # Day-to-day commands
 ├── detection_dataset/       # Generated, not committed
@@ -182,7 +181,7 @@ Press `q` to quit. Press `f` to toggle fullscreen.
 
 ### Python analysis API
 
-`iframe_embeded.py` loads the `waste_detailed-8` detector and accepts JPEG frames from Flutter. It does not open a camera. The Flutter app captures camera frames locally and sends them to Python for detection and bin mapping.
+`iframe_embeded.py` loads the `waste_detailed-8` detector, serves the HTML camera app at `/app/`, and accepts JPEG frames at `/predict` for detection and bin mapping.
 
 ```bash
 ./run.sh server
@@ -223,7 +222,7 @@ Set `WASTE_CONFIDENCE` and `WASTE_IMAGE_SIZE` to tune inference. Defaults are 0.
 
 ## 2. Flutter camera and scan UI
 
-The browser app owns camera access and the live preview. It runs in a browser iframe on the Flutter web shell or directly as the Flutter web build, resizes and JPEG-encodes frames in memory, then sends them to Python's `/predict` endpoint. Camera access requires a secure origin (HTTPS or localhost). The Android app embeds the web app in its native WebView, with camera permission requested by the shell.
+The HTML app owns camera access and the live preview. It can run directly at `/app/` or inside the iframe at `/shell/`, resizes and JPEG-encodes frames in memory, then sends them to Python's `/predict` endpoint. Camera access requires a secure origin (HTTPS or localhost). The Android app embeds `/app/` in its native WebView, with camera permission requested by the shell.
 
 ### Arch Linux camera setup
 
@@ -253,9 +252,9 @@ Or start each process separately:
 ./run.sh --build --android
 ```
 
-The command builds the Flutter web app and Android shell, then installs the release APK. With multiple phones connected, select one using `ANDROID_DEVICE=<phone-id>`. Launch **BinThere** on the phone and enter the web app URL, for example `https://your-host/app/`. The WebView requests camera permission from the phone. For camera access, the server must use HTTPS with a certificate trusted by the phone. Configure `SSL_CERT` and `SSL_KEY` when starting `./run.sh all` or `./run.sh server`.
+The command builds the Android WebView shell and installs the release APK. With multiple phones connected, select one using `ANDROID_DEVICE=<phone-id>`. Launch **BinThere** on the phone and enter the web app URL, for example `https://your-host/app/`. The WebView requests camera permission from the phone. For camera access, the server must use HTTPS with a certificate trusted by the phone. Configure `SSL_CERT` and `SSL_KEY` when starting `./run.sh all` or `./run.sh server`.
 
-On Linux, `webview_flutter` is not supported; use the Flutter web build in Chrome instead. On WSL, expose the server port to the client device and use a reachable HTTPS URL. Android uses the embedded WebView; this checkout currently has no generated iOS runner.
+On Linux, `webview_flutter` is not supported; use the HTML page in Chrome. On WSL, expose the server port to the client device and use a reachable HTTPS URL. Android uses the embedded WebView; this checkout currently has no generated iOS runner.
 
 The default detector address is filled in by `run.sh`, the API uses HTTP by default, and inference automatically selects CUDA when available or CPU otherwise. Override the inference device with `WASTE_DEVICE` (for example, `WASTE_DEVICE=cpu ./run.sh server`).
 
@@ -269,7 +268,7 @@ Find the laptop or WSL host's reachable IP address (for example, `192.168.1.20`)
 
 Keep the laptop API running, allow TCP port 5000 through its firewall, and reserve the laptop's LAN address in the router if you want it to stay the same. After the APK is installed, normal app use is over Wi-Fi; USB is only needed for build/install. The API host binds to `0.0.0.0` so other devices on the LAN can reach it.
 
-To serve the web app, build it with `cd flutter && flutter build web -t lib/main_web.dart --base-href /shell/`; open `/shell/` to display the app inside the iframe, or `/app/` to open the camera app directly. Camera capture requires HTTPS on non-localhost addresses.
+The Python server serves the camera UI as HTML at `/app/` and an iframe wrapper at `/shell/`; no Flutter web build is required. Android continues to use the Flutter WebView shell, which embeds `/app/`. Camera access on phones requires HTTPS from a trusted origin.
 
 ---
 
