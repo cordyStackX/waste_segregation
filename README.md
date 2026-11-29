@@ -325,7 +325,7 @@ Type `PING` (expect `PONG`), then `OPEN:BIO`, `OPEN:NONBIO`, and `OPEN:RESIDUAL`
 
 ### Python API and automatic servo trigger
 
-The Arduino Uno does not make HTTP requests itself. Flutter sends each camera frame to `POST /predict`; Flask runs YOLO and sends the matching `OPEN:*` command over USB serial when a bin detection is at least 70% confident for three consecutive predictions. Each bin is tracked independently. It requires eight consecutive predictions without a qualifying detection for that bin before re-arming, and applies an 8-second cooldown per bin.
+The Arduino Uno does not make HTTP requests itself. Flutter sends each camera frame to `POST /predict`; Flask runs YOLO and sends the matching `OPEN:*` command over USB serial when a bin detection is at least 70% confident for two consecutive predictions. Each bin is tracked independently. Python sends a matching `CLOSE:*` command after two seconds; the firmware also has its own 1.8-second auto-close. It requires eight consecutive predictions without a qualifying detection for that bin before re-arming, and applies an 8-second cooldown per bin.
 
 The Python server auto-detects one connected Arduino-compatible USB serial board. No `arduino-cli` is needed at runtime; `arduino-cli` is only for compiling or uploading the firmware. To choose a port explicitly when more than one serial device is connected, set:
 
@@ -333,7 +333,7 @@ The Python server auto-detects one connected Arduino-compatible USB serial board
 WASTE_ARDUINO_PORT=/dev/ttyACM0 ./run.sh server
 ```
 
-On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. Lids open to 90 degrees and close after 1.8 seconds; adjust `SERVO_OPEN_ANGLE`, `SERVO_CLOSED_ANGLE`, and `SERVO_OPEN_MS` in `arduino/arduino.ino` to fit the mechanisms.
+On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. The firmware closes lids after 1.8 seconds, and Python sends a backup close command after two seconds. Adjust `SERVO_OPEN_ANGLE`, `SERVO_CLOSED_ANGLE`, and `SERVO_OPEN_MS` in `arduino/arduino.ino` to fit the mechanisms.
 
 Check the controller configuration and last action with. The response now includes each lid's confirmation count, pending command, and latched state, which helps distinguish a missed detection from a serial or servo problem:
 
@@ -341,7 +341,7 @@ Check the controller configuration and last action with. The response now includ
 curl http://127.0.0.1:5000/api/arduino/status
 ```
 
-Threshold and timing can be configured with `WASTE_SERVO_CONFIDENCE`, `WASTE_SERVO_CONFIRM_FRAMES`, `WASTE_SERVO_REARM_FRAMES`, and `WASTE_SERVO_COOLDOWN`.
+Threshold and timing can be configured with `WASTE_SERVO_CONFIDENCE`, `WASTE_SERVO_CONFIRM_FRAMES`, `WASTE_SERVO_REARM_FRAMES`, `WASTE_SERVO_COOLDOWN`, and `WASTE_SERVO_CLOSE_SECONDS`.
 
 Linux usually exposes the board as `/dev/ttyACM0` (or `/dev/ttyUSB0` for clones). On Arch your user must be in the `uucp` group: `sudo usermod -aG uucp $USER`, then log out and back in.
 

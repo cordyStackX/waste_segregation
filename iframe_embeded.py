@@ -31,9 +31,10 @@ IMAGE_SIZE = int(os.getenv("WASTE_IMAGE_SIZE", "640"))
 ARDUINO_PORT = os.getenv("WASTE_ARDUINO_PORT")
 ARDUINO_BAUD = int(os.getenv("WASTE_ARDUINO_BAUD", "9600"))
 SERVO_CONFIDENCE = float(os.getenv("WASTE_SERVO_CONFIDENCE", "0.70"))
-SERVO_CONFIRM_FRAMES = int(os.getenv("WASTE_SERVO_CONFIRM_FRAMES", "3"))
+SERVO_CONFIRM_FRAMES = int(os.getenv("WASTE_SERVO_CONFIRM_FRAMES", "2"))
 SERVO_REARM_FRAMES = int(os.getenv("WASTE_SERVO_REARM_FRAMES", "8"))
 SERVO_COOLDOWN_SECONDS = float(os.getenv("WASTE_SERVO_COOLDOWN", "8"))
+SERVO_CLOSE_SECONDS = float(os.getenv("WASTE_SERVO_CLOSE_SECONDS", "2.0"))
 SERVO_COMMAND_BY_BIN = {
     "biodegradable": "BIO",
     "non_biodegradable": "NONBIO",
@@ -158,6 +159,15 @@ def send_arduino_command(command, bin_name):
                     with trigger_lock:
                         servo_triggers[bin_name]["latched"] = True
                         servo_triggers[bin_name]["pending"] = False
+                    if command.startswith("OPEN:"):
+                        close_command = f"CLOSE:{command[5:]}"
+                        timer = threading.Timer(
+                            SERVO_CLOSE_SECONDS,
+                            send_arduino_command,
+                            args=(close_command, bin_name),
+                        )
+                        timer.daemon = True
+                        timer.start()
                     return True
                 if reply.startswith("ERR:"):
                     raise RuntimeError(f"Arduino replied {reply}")
@@ -289,6 +299,7 @@ def api_arduino_status():
         "confirm_frames": SERVO_CONFIRM_FRAMES,
         "rearm_frames": SERVO_REARM_FRAMES,
         "cooldown_seconds": SERVO_COOLDOWN_SECONDS,
+        "close_after_seconds": SERVO_CLOSE_SECONDS,
         "bins": {
             bin_name: {
                 "command": f"OPEN:{command}",
