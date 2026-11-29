@@ -127,6 +127,9 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
   String _brainUrl = _defaultBrainUrl;
   String? _cameraError;
   String? _serverError;
+  Map<String, dynamic>? _arduinoStatus;
+  Timer? _arduinoStatusTimer;
+  bool _loadingArduinoStatus = false;
   bool _paused = false;
   bool _analyzing = false;
   int _cameraIndex = 0;
@@ -217,7 +220,43 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
   @override
   void initState() {
     super.initState();
+    unawaited(_refreshArduinoStatus());
+    _arduinoStatusTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => unawaited(_refreshArduinoStatus()),
+    );
     unawaited(_initializeCamera());
+  }
+
+  Future<void> _refreshArduinoStatus() async {
+    if (_loadingArduinoStatus) return;
+    _loadingArduinoStatus = true;
+    try {
+      final baseUrl = _brainUrl.replaceFirst(RegExp(r'/+$'), '');
+      final response = await http
+          .get(Uri.parse('$baseUrl/api/arduino/status'))
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode != 200) {
+        throw Exception('Status returned HTTP ${response.statusCode}.');
+      }
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Invalid Arduino status response.');
+      }
+      if (mounted) setState(() => _arduinoStatus = decoded);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _arduinoStatus = {
+            'connected': false,
+            'last_error': 'Status unavailable: $error',
+            'bins': const <String, dynamic>{},
+          },
+        );
+      }
+    } finally {
+      _loadingArduinoStatus = false;
+    }
   }
 
   Future<void> _initializeCamera() async {
@@ -505,6 +544,7 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
         _scan = null;
         _serverError = null;
       });
+      unawaited(_refreshArduinoStatus());
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Connected to Python API at ${uri.authority}')),
       );
@@ -518,6 +558,7 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
 
   @override
   void dispose() {
+    _arduinoStatusTimer?.cancel();
     final controller = _controller;
     if (controller != null) unawaited(controller.dispose());
     super.dispose();
@@ -599,6 +640,7 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
                             error: _serverError,
                             analyzing: _analyzing,
                           ),
+                          _ArduinoStatusPanel(status: _arduinoStatus),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                             child: Row(
@@ -833,6 +875,141 @@ class _ResultPanel extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ArduinoStatusPanel extends StatelessWidget {
+  const _ArduinoStatusPanel({required this.status});
+
+  final Map<String, dynamic>? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final connected = status?['connected'] == true;
+    final color = connected ? const Color(0xFF72E39B) : Colors.orangeAccent;
+    final error = status?['last_error'];
+    final lastAction = status?['last_action'];
+    final bins = status?['bins'];
+    final binStatuses = bins is Map<String, dynamic> ? bins : const {};
+    final confirmFrames = (status?['confirm_frames'] as num?)?.toInt() ?? 2;
+
+    String binState(String name) {
+      final value = binStatuses[name];
+      if (value is! Map<String, dynamic>) return 'UNKNOWN';
+      if (value['pending'] == true) return 'SENDING';
+      if (value['latched'] == true) return 'LATCHED';
+      final confirmations = (value['confirmations'] as num?)?.toInt() ?? 0;
+      return confirmations > 0
+          ? '$confirmations/$confirmFrames VERIFY'
+          : 'READY';
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: _panel,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.usb_rounded, size: 17, color: color),
+              const SizedBox(width: 7),
+              const Text(
+                'Arduino signal',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              Text(
+                status == null
+                    ? 'CHECKING'
+                    : connected
+                    ? 'CONNECTED'
+                    : 'NO SIGNAL',
+                style: TextStyle(
+                  color: status == null ? Colors.white70 : color,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ],
+          ),
+          if (lastAction is String || error is String) ...[
+            const SizedBox(height: 5),
+            Text(
+              error is String && error.isNotEmpty
+                  ? error
+                  : 'Last signal: $lastAction',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: error is String && error.isNotEmpty
+                    ? Colors.orangeAccent
+                    : Colors.white70,
+                fontSize: 11,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _ArduinoBinStatus(label: 'BIO', state: binState('biodegradable')),
+              const SizedBox(width: 7),
+              _ArduinoBinStatus(
+                label: 'NONBIO',
+                state: binState('non_biodegradable'),
+              ),
+              const SizedBox(width: 7),
+              _ArduinoBinStatus(
+                label: 'RESIDUAL',
+                state: binState('residual_special_waste'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArduinoBinStatus extends StatelessWidget {
+  const _ArduinoBinStatus({required this.label, required this.state});
+
+  final String label;
+  final String state;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.black26,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 9, color: Colors.white60),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            state,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _DetectionPainter extends CustomPainter {
