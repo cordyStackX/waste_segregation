@@ -1,6 +1,7 @@
 """Python inference API for the Flutter waste camera."""
 
 import json
+import logging
 import os
 import socket
 import threading
@@ -13,6 +14,12 @@ import torch
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 from ultralytics import YOLO
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logger = logging.getLogger("binthere.arduino")
 
 # Written by build_dataset.py: detailed class name -> bin
 BIN_BY_CLASS = json.loads(
@@ -119,6 +126,7 @@ def send_arduino_command(command, bin_name):
     global arduino_serial
     port = find_arduino_port()
     if not port:
+        logger.error("Arduino serial link unavailable: no compatible port found")
         arduino_status.update(
             connected=False,
             pending=False,
@@ -133,6 +141,7 @@ def send_arduino_command(command, bin_name):
 
         with arduino_lock:
             if arduino_serial is None or not arduino_serial.is_open:
+                logger.info("Opening Arduino serial port %s at %s baud", port, ARDUINO_BAUD)
                 arduino_serial = serial.Serial(
                     port,
                     ARDUINO_BAUD,
@@ -143,12 +152,14 @@ def send_arduino_command(command, bin_name):
                 time.sleep(2)
                 arduino_serial.reset_input_buffer()
 
+            logger.info("Arduino TX %s (%s)", command, port)
             arduino_serial.write(f"{command}\n".encode("ascii"))
             arduino_serial.flush()
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 reply = arduino_serial.readline().decode("ascii", errors="ignore").strip()
                 if reply == f"OK:{command}":
+                    logger.info("Arduino signal OK: %s acknowledged %s", port, command)
                     arduino_status.update(
                         connected=True,
                         port=port,
@@ -173,6 +184,7 @@ def send_arduino_command(command, bin_name):
                     raise RuntimeError(f"Arduino replied {reply}")
             raise TimeoutError(f"Arduino did not acknowledge {command}")
     except Exception as error:
+        logger.exception("Arduino serial command %s failed: %s", command, error)
         if arduino_serial is not None:
             try:
                 arduino_serial.close()
@@ -187,6 +199,56 @@ def send_arduino_command(command, bin_name):
         with trigger_lock:
             servo_triggers[bin_name]["pending"] = False
         return False
+
+
+def check_arduino_connection():
+    """Check the serial link at startup and keep the port open for commands."""
+    global arduino_serial
+    port = find_arduino_port()
+    if not port:
+        logger.warning("Arduino not detected; waste detection will run without lid control")
+        return
+
+    try:
+        import serial
+
+        with arduino_lock:
+            logger.info("Checking Arduino signal on %s at %s baud", port, ARDUINO_BAUD)
+            arduino_serial = serial.Serial(
+                port,
+                ARDUINO_BAUD,
+                timeout=0.25,
+                write_timeout=1,
+            )
+            # USB serial startup resets many Uno-compatible boards.
+            time.sleep(2)
+            arduino_serial.reset_input_buffer()
+            arduino_serial.write(b"PING\n")
+            arduino_serial.flush()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                reply = arduino_serial.readline().decode("ascii", errors="ignore").strip()
+                if reply == "PONG":
+                    arduino_status.update(
+                        connected=True,
+                        port=port,
+                        last_error=None,
+                    )
+                    logger.info("Arduino signal OK: %s replied PONG", port)
+                    return
+            raise TimeoutError(f"Arduino on {port} did not reply to PING")
+    except Exception as error:
+        logger.exception("Arduino startup signal check failed: %s", error)
+        if arduino_serial is not None:
+            try:
+                arduino_serial.close()
+            except Exception:
+                pass
+            arduino_serial = None
+        arduino_status.update(
+            connected=False,
+            last_error=str(error),
+        )
 
 
 def maybe_open_servo(detections):
@@ -367,4 +429,5 @@ if __name__ == "__main__":
     print(f"\nPython inference API: {scheme}://{lan_ip()}:{PORT}")
     print(f"Health check:         {scheme}://{lan_ip()}:{PORT}/health")
     print(f"Flutter web app:      {scheme}://{lan_ip()}:{PORT}/app/\n")
+    check_arduino_connection()
     app.run(host="0.0.0.0", port=PORT, threaded=True, ssl_context=ssl_context)

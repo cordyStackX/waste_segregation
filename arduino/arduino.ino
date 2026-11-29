@@ -30,10 +30,9 @@ const char *BIN_CODES[] = {"BIO", "NONBIO", "RESIDUAL"};
 const uint8_t BIN_COUNT = sizeof(SERVO_PINS) / sizeof(SERVO_PINS[0]);
 
 // Angle order matches SERVO_PINS / BIN_CODES: BIO, NONBIO, RESIDUAL.
-// The residual servo is mounted in the opposite orientation in the current
-// build, so its open and closed angles are reversed.
-const uint8_t SERVO_CLOSED_ANGLES[] = {0, 0, 90};
-const uint8_t SERVO_OPEN_ANGLES[] = {90, 90, 0};
+// All three servos use the same mounting orientation in the current build.
+const uint8_t SERVO_CLOSED_ANGLES[] = {90, 90, 90};
+const uint8_t SERVO_OPEN_ANGLES[] = {0, 0, 0};
 const unsigned long SERVO_OPEN_MS = 1800;
 
 char buf[40];
