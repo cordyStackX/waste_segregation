@@ -61,7 +61,7 @@ Overrides go before the command, for example `ANDROID_DEVICE=<phone-id> ./run.sh
 
 1. Flutter opens the device camera and captures frames.
 2. Flutter posts each JPEG to Python's `/predict` endpoint.
-3. Python runs the `waste_detailed-4` YOLO detector and maps each detected class to a bin.
+3. Python runs the `waste_detailed-8` YOLO detector and maps each detected class to a bin.
 4. Python returns frame-sized bounding boxes, class names, confidence scores, and bin codes.
 5. Flutter draws the boxes over its preview and shows the predicted bin.
 
@@ -182,13 +182,13 @@ Press `q` to quit. Press `f` to toggle fullscreen.
 
 ### Python analysis API
 
-`iframe_embeded.py` loads the `waste_detailed-4` detector and accepts JPEG frames from Flutter. It does not open a camera. The Flutter app captures camera frames locally and sends them to Python for detection and bin mapping.
+`iframe_embeded.py` loads the `waste_detailed-8` detector and accepts JPEG frames from Flutter. It does not open a camera. The Flutter app captures camera frames locally and sends them to Python for detection and bin mapping.
 
 ```bash
 ./run.sh server
 ```
 
-The API listens on `0.0.0.0:5000` and loads `runs/detect/waste_detailed-4/weights/best.pt`.
+The API listens on `0.0.0.0:5000` and loads `runs/detect/waste_detailed-8/weights/best.pt`.
 
 | Endpoint | Returns | Used for |
 |---|---|---|
@@ -210,7 +210,7 @@ Example `/predict` response:
 }
 ```
 
-Set `WASTE_CONFIDENCE` and `WASTE_IMAGE_SIZE` to tune inference. Defaults are 0.35 confidence and 512-pixel inference size.
+Set `WASTE_CONFIDENCE` and `WASTE_IMAGE_SIZE` to tune inference. Defaults are 0.35 confidence and 640-pixel inference size. The first prediction after starting Python can take longer while the model warms up; the Flutter request timeout is 30 seconds.
 
 ### Improving accuracy
 
@@ -335,7 +335,7 @@ WASTE_ARDUINO_PORT=/dev/ttyACM0 ./run.sh server
 
 On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. Lids open to 90 degrees and close after 1.8 seconds; adjust `SERVO_OPEN_ANGLE`, `SERVO_CLOSED_ANGLE`, and `SERVO_OPEN_MS` in `arduino/arduino.ino` to fit the mechanisms.
 
-Check the controller configuration and last action with:
+Check the controller configuration and last action with. The response now includes each lid's confirmation count, pending command, and latched state, which helps distinguish a missed detection from a serial or servo problem:
 
 ```bash
 curl http://127.0.0.1:5000/api/arduino/status

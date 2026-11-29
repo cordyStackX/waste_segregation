@@ -16,6 +16,7 @@ const _ink = Color(0xFF101713);
 const _panel = Color(0xE61A261F);
 const _maxUploadWidth = 640;
 const _liveAnalysisInterval = Duration(milliseconds: 175);
+const _detectionRequestTimeout = Duration(seconds: 30);
 const _boxSmoothing = 0.7;
 
 String get _defaultBrainUrl {
@@ -430,7 +431,7 @@ class _LiveCameraPageState extends State<LiveCameraPage> {
           headers: const {'Content-Type': 'image/jpeg'},
           body: bytes,
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(_detectionRequestTimeout);
     if (response.statusCode != 200) {
       throw Exception('Python detector returned HTTP ${response.statusCode}.');
     }

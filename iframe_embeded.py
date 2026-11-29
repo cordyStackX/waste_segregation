@@ -26,7 +26,7 @@ MODEL_PATH = Path(os.getenv(
 DEVICE = os.getenv("WASTE_DEVICE")
 if DEVICE is None:
     DEVICE = "0" if torch.cuda.is_available() else "cpu"
-CONFIDENCE = float(os.getenv("WASTE_CONFIDENCE", "0.50"))
+CONFIDENCE = float(os.getenv("WASTE_CONFIDENCE", "0.35"))
 IMAGE_SIZE = int(os.getenv("WASTE_IMAGE_SIZE", "640"))
 ARDUINO_PORT = os.getenv("WASTE_ARDUINO_PORT")
 ARDUINO_BAUD = int(os.getenv("WASTE_ARDUINO_BAUD", "9600"))
@@ -104,6 +104,7 @@ servo_triggers = {
         "confirmations": 0,
         "clear_frames": 0,
         "latched": False,
+        "pending": False,
         "last_attempt": 0.0,
     }
     for bin_name in SERVO_COMMAND_BY_BIN
@@ -112,7 +113,7 @@ servo_triggers = {
 state = {"label": "unsure", "conf": 0.0, "bin": None, "detections": []}
 
 
-def send_arduino_command(command):
+def send_arduino_command(command, bin_name):
     """Send one newline-terminated command to the USB-connected Uno."""
     global arduino_serial
     port = find_arduino_port()
@@ -121,6 +122,8 @@ def send_arduino_command(command):
             connected=False,
             pending=False,
         )
+        with trigger_lock:
+            servo_triggers[bin_name]["pending"] = False
         return False
 
     arduino_status["pending"] = True
@@ -152,6 +155,9 @@ def send_arduino_command(command):
                         last_action=command,
                         last_error=None,
                     )
+                    with trigger_lock:
+                        servo_triggers[bin_name]["latched"] = True
+                        servo_triggers[bin_name]["pending"] = False
                     return True
                 if reply.startswith("ERR:"):
                     raise RuntimeError(f"Arduino replied {reply}")
@@ -168,6 +174,8 @@ def send_arduino_command(command):
             pending=False,
             last_error=str(error),
         )
+        with trigger_lock:
+            servo_triggers[bin_name]["pending"] = False
         return False
 
 
@@ -198,16 +206,17 @@ def maybe_open_servo(detections):
             if (
                 trigger["confirmations"] >= SERVO_CONFIRM_FRAMES
                 and not trigger["latched"]
+                and not trigger["pending"]
                 and now - trigger["last_attempt"] >= SERVO_COOLDOWN_SECONDS
             ):
                 trigger["last_attempt"] = now
-                trigger["latched"] = True
-                commands_to_send.append(f"OPEN:{command}")
+                trigger["pending"] = True
+                commands_to_send.append((bin_name, f"OPEN:{command}"))
 
-    for command in commands_to_send:
+    for bin_name, command in commands_to_send:
         threading.Thread(
             target=send_arduino_command,
-            args=(command,),
+            args=(command, bin_name),
             daemon=True,
         ).start()
 
@@ -284,6 +293,8 @@ def api_arduino_status():
             bin_name: {
                 "command": f"OPEN:{command}",
                 "latched": servo_triggers[bin_name]["latched"],
+                "pending": servo_triggers[bin_name]["pending"],
+                "confirmations": servo_triggers[bin_name]["confirmations"],
             }
             for bin_name, command in SERVO_COMMAND_BY_BIN.items()
         },
