@@ -408,7 +408,7 @@ def check_arduino_connection():
                 pending=True,
                 last_error=None,
             )
-            logger.info("Commanding all Arduino servos to 0 degrees with CLOSE:ALL (%s)", port)
+            logger.info("Commanding all Arduino servos to configured closed angles with CLOSE:ALL (%s)", port)
             arduino_serial.write(b"CLOSE:ALL\n")
             arduino_serial.flush()
             deadline = time.monotonic() + 2
@@ -439,7 +439,7 @@ def check_arduino_connection():
                             )
                     logger.info(
                         "Arduino startup close command acknowledged on %s; "
-                        "all lids commanded to their 0-degree closed positions",
+                        "all lids commanded to their configured closed angles",
                         port,
                     )
                     return
