@@ -65,6 +65,40 @@ arduino_status = {
     "last_action": None,
     "last_error": None,
 }
+
+
+def find_arduino_port():
+    """Use an explicit port override or discover one USB serial board."""
+    if ARDUINO_PORT:
+        return ARDUINO_PORT
+
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        arduino_status["last_error"] = "pyserial is not installed"
+        return None
+
+    candidates = []
+    for port in list_ports.comports():
+        description = " ".join(filter(None, (
+            port.description,
+            port.manufacturer,
+            port.product,
+        ))).lower()
+        if any(token in description for token in (
+            "arduino", "usb serial", "ch340", "ch341", "cp210", "ftdi", "usb-serial"
+        )):
+            candidates.append(port.device)
+
+    if not candidates:
+        arduino_status["last_error"] = "No Arduino-compatible USB serial device found"
+        return None
+    if len(candidates) > 1:
+        arduino_status["last_error"] = (
+            "Multiple Arduino-compatible devices found; set WASTE_ARDUINO_PORT"
+        )
+        return None
+    return candidates[0]
 servo_triggers = {
     bin_name: {
         "confirmations": 0,
@@ -81,10 +115,11 @@ state = {"label": "unsure", "conf": 0.0, "bin": None, "detections": []}
 def send_arduino_command(command):
     """Send one newline-terminated command to the USB-connected Uno."""
     global arduino_serial
-    if not ARDUINO_PORT:
+    port = find_arduino_port()
+    if not port:
         arduino_status.update(
+            connected=False,
             pending=False,
-            last_error="WASTE_ARDUINO_PORT is not configured",
         )
         return False
 
@@ -95,7 +130,7 @@ def send_arduino_command(command):
         with arduino_lock:
             if arduino_serial is None or not arduino_serial.is_open:
                 arduino_serial = serial.Serial(
-                    ARDUINO_PORT,
+                    port,
                     ARDUINO_BAUD,
                     timeout=0.25,
                     write_timeout=1,
@@ -112,6 +147,7 @@ def send_arduino_command(command):
                 if reply == f"OK:{command}":
                     arduino_status.update(
                         connected=True,
+                        port=port,
                         pending=False,
                         last_action=command,
                         last_error=None,
@@ -238,7 +274,8 @@ def api_arduino_status():
     return jsonify({
         **arduino_status,
         "configured": bool(ARDUINO_PORT),
-        "port": ARDUINO_PORT,
+        "auto_detect": not bool(ARDUINO_PORT),
+        "port": arduino_status.get("port") or ARDUINO_PORT,
         "servo_threshold": SERVO_CONFIDENCE,
         "confirm_frames": SERVO_CONFIRM_FRAMES,
         "rearm_frames": SERVO_REARM_FRAMES,

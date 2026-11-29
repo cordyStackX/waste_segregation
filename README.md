@@ -327,7 +327,7 @@ Type `PING` (expect `PONG`), then `OPEN:BIO`, `OPEN:NONBIO`, and `OPEN:RESIDUAL`
 
 The Arduino Uno does not make HTTP requests itself. Flutter sends each camera frame to `POST /predict`; Flask runs YOLO and sends the matching `OPEN:*` command over USB serial when a bin detection is at least 70% confident for three consecutive predictions. Each bin is tracked independently. It requires eight consecutive predictions without a qualifying detection for that bin before re-arming, and applies an 8-second cooldown per bin.
 
-Configure the serial port before starting the Python server:
+The Python server auto-detects one connected Arduino-compatible USB serial board. No `arduino-cli` is needed at runtime; `arduino-cli` is only for compiling or uploading the firmware. To choose a port explicitly when more than one serial device is connected, set:
 
 ```bash
 WASTE_ARDUINO_PORT=/dev/ttyACM0 ./run.sh server
