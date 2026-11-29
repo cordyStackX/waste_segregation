@@ -1,11 +1,11 @@
-import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
 
 void main() {
   ui_web.platformViewRegistry.registerViewFactory('binthere-iframe', (viewId) {
-    final iframe = html.IFrameElement()
+    final iframe = web.HTMLIFrameElement()
       ..src = Uri.base.replace(path: '/app/').toString()
       ..title = 'BinThere'
       ..allowFullscreen = true
@@ -33,7 +33,7 @@ class BinThereWebShell extends StatelessWidget {
           actions: [
             IconButton(
               tooltip: 'Open in browser',
-              onPressed: () => html.window.open(appUrl, '_blank'),
+              onPressed: () => web.window.open(appUrl, '_blank'),
               icon: const Icon(Icons.open_in_new),
             ),
           ],
