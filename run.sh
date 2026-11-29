@@ -12,14 +12,16 @@ usage() {
   cat <<'USAGE'
 Usage: ./run.sh <command>
 
+  --build --android  build and install the release app on one connected phone
+
   server            start the Python analysis API                         [default]
   camera            run Python/OpenCV camera preview with live predictions
   dataset [--replace]  build detection_dataset/ from public/ and annotations
   train [--replace]    build the detection dataset, then train YOLO
   report               plot annotation counts without training
   test <images...>  run object detection on image files
-  app               run the Flutter app, pointed at this machine
-  all               PING Arduino, then start server + Flutter (Ctrl+C stops both)
+  app               run the Flutter WebView shell on a device
+  all               start the Python API; check Arduino if a board is connected
   arduino compile   compile the sketch
   arduino upload    compile and upload (auto-detects the port)
   arduino monitor   serial monitor at 9600 baud
@@ -30,6 +32,7 @@ Environment overrides:
   FQBN=arduino:avr:uno   Arduino board
   DEVICE=chrome       Flutter device
   BRAIN_URL=http://127.0.0.1:5000   Flutter API URL
+  APP_URL=https://host/app/         Web app URL for the Flutter shell
   SERVER_PORT=5000    Python analysis API port
   WASTE_DEVICE=cpu    YOLO inference device (auto-selects CUDA or CPU by default)
   HTTPS=1             enable HTTPS for the Python API
@@ -76,10 +79,55 @@ find_port() {
   return 1
 }
 
-cmd="${1:-server}"
-if [[ $# -gt 0 ]]; then shift; fi
+if [[ "${1:-}" == "--build" ]]; then
+  shift
+  case "${1:-}" in
+    --android|--andriod)
+      cmd=build_android
+      shift
+      ;;
+    *)
+      echo "Usage: ./run.sh --build --android" >&2
+      exit 1
+      ;;
+  esac
+else
+  cmd="${1:-server}"
+  if [[ $# -gt 0 ]]; then shift; fi
+fi
 
 case "$cmd" in
+  build_android)
+    if [[ -z "${JAVA_HOME:-}" && -x /usr/lib/jvm/java-17-openjdk/bin/java ]]; then
+      export JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+      export PATH="$JAVA_HOME/bin:$PATH"
+    fi
+    (
+      cd flutter
+      flutter pub get
+      flutter build web -t lib/main_web.dart --base-href /shell/
+      flutter build apk --release -t lib/main.dart
+    )
+    apk="flutter/build/app/outputs/flutter-apk/app-release.apk"
+    if [[ ! -f "$apk" ]]; then
+      echo "Android APK was not produced at $apk." >&2
+      exit 1
+    fi
+
+    android_device="${ANDROID_DEVICE:-}"
+    if [[ -z "$android_device" ]]; then
+      mapfile -t android_devices < <(
+        adb devices | awk 'NR > 1 && $2 == "device" && $1 !~ /^emulator-/ { print $1 }'
+      )
+      if [[ ${#android_devices[@]} -ne 1 ]]; then
+        echo "Connect one Android phone or set ANDROID_DEVICE=<device-id>." >&2
+        exit 1
+      fi
+      android_device="${android_devices[0]}"
+    fi
+    adb -s "$android_device" install -r "$apk"
+    echo "BinThere installed on Android device $android_device."
+    ;;
   server)
     use_venv
     scheme=http
@@ -114,19 +162,25 @@ case "$cmd" in
   app)
     cd flutter
     exec env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/flutter \
-      flutter run -d "$DEVICE" --dart-define=BRAIN_URL="$(brain_url)" "$@"
+      flutter run -d "$DEVICE" -t lib/main.dart --dart-define=APP_URL="${APP_URL:-$(brain_url)/app/}" "$@"
     ;;
   all)
     use_venv
     arduino_port="${WASTE_ARDUINO_PORT:-${PORT:-}}"
     if [[ -z "$arduino_port" ]]; then
-      arduino_port="$(find_port)"
+      for candidate in /dev/ttyACM* /dev/ttyUSB*; do
+        if [[ -e "$candidate" ]]; then
+          arduino_port="$candidate"
+          break
+        fi
+      done
     fi
-    if ! python -c 'import serial' >/dev/null 2>&1; then
-      echo "pyserial is missing from .venv. Run ./setup.sh or .venv/bin/pip install pyserial." >&2
-      exit 1
-    fi
-    python - "$arduino_port" <<'PY'
+    if [[ -n "$arduino_port" ]]; then
+      if ! python -c 'import serial' >/dev/null 2>&1; then
+        echo "pyserial is missing from .venv. Run ./setup.sh or .venv/bin/pip install pyserial." >&2
+        exit 1
+      fi
+      python - "$arduino_port" <<'PY'
 import sys
 import time
 
@@ -148,14 +202,14 @@ try:
 finally:
     port.close()
 PY
-    echo "Using Arduino at $arduino_port"
-    env WASTE_PORT="$SERVER_PORT" WASTE_ARDUINO_PORT="$arduino_port" python iframe_embeded.py &
-    server_pid=$!
-    trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
-    sleep 3
-    cd flutter
-    env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/opt/flutter \
-      flutter run -d "$DEVICE" --dart-define=BRAIN_URL="$(brain_url)"
+      echo "Using Arduino at $arduino_port"
+      export WASTE_ARDUINO_PORT="$arduino_port"
+    else
+      unset WASTE_ARDUINO_PORT
+      echo "No Arduino board detected; starting the API without servo control."
+    fi
+    exec env HTTPS="$HTTPS" SSL_CERT="${SSL_CERT:-/tmp/binthere-cert.pem}" \
+      SSL_KEY="${SSL_KEY:-/tmp/binthere-key.pem}" WASTE_PORT="$SERVER_PORT" python iframe_embeded.py
     ;;
   arduino)
     sub="${1:-upload}"
