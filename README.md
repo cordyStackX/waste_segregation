@@ -333,7 +333,7 @@ The Python server auto-detects one connected Arduino-compatible USB serial board
 WASTE_ARDUINO_PORT=/dev/ttyACM0 ./run.sh server
 ```
 
-On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. The firmware closes lids after 1.8 seconds, and Python sends a backup close command after two seconds. Adjust `SERVO_OPEN_ANGLE`, `SERVO_CLOSED_ANGLE`, and `SERVO_OPEN_MS` in `arduino/arduino.ino` to fit the mechanisms.
+On Arch, a clone may appear as `/dev/ttyUSB0`. The Uno resets when its serial port opens, so the server waits for it to start before sending a command. The firmware closes lids after 1.8 seconds, and Python sends a backup close command after two seconds. Per-bin open and closed positions are set in `SERVO_OPEN_ANGLES` and `SERVO_CLOSED_ANGLES` in pin/bin order; the current residual servo is mounted in reverse, so those two positions are flipped for it.
 
 Check the controller configuration and last action with. The response now includes each lid's confirmation count, pending command, and latched state, which helps distinguish a missed detection from a serial or servo problem:
 

@@ -29,8 +29,11 @@ const uint8_t SERVO_PINS[] = {9, 10, 11};
 const char *BIN_CODES[] = {"BIO", "NONBIO", "RESIDUAL"};
 const uint8_t BIN_COUNT = sizeof(SERVO_PINS) / sizeof(SERVO_PINS[0]);
 
-const uint8_t SERVO_CLOSED_ANGLE = 0;
-const uint8_t SERVO_OPEN_ANGLE = 90;
+// Angle order matches SERVO_PINS / BIN_CODES: BIO, NONBIO, RESIDUAL.
+// The residual servo is mounted in the opposite orientation in the current
+// build, so its open and closed angles are reversed.
+const uint8_t SERVO_CLOSED_ANGLES[] = {0, 0, 90};
+const uint8_t SERVO_OPEN_ANGLES[] = {90, 90, 0};
 const unsigned long SERVO_OPEN_MS = 1800;
 
 char buf[40];
@@ -47,12 +50,12 @@ int binIndex(const char *code) {
 }
 
 void closeLid(uint8_t index) {
-  lids[index].write(SERVO_CLOSED_ANGLE);
+  lids[index].write(SERVO_CLOSED_ANGLES[index]);
   lidOpen[index] = false;
 }
 
 void openLid(uint8_t index) {
-  lids[index].write(SERVO_OPEN_ANGLE);
+  lids[index].write(SERVO_OPEN_ANGLES[index]);
   lidOpen[index] = true;
   closeAt[index] = millis() + SERVO_OPEN_MS;
 }
