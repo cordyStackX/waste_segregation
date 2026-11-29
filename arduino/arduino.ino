@@ -36,8 +36,9 @@ const uint16_t SERVO_ZERO_PULSE_US = 544;
 const uint16_t SERVO_MAX_PULSE_US = 2400;
 
 // Angle order matches SERVO_PINS / BIN_CODES: BIO, NONBIO, RESIDUAL.
-// All three lids start closed at 0 degrees and open to 90 degrees.
-const int16_t SERVO_CLOSED_ANGLES[] = {0, 0, 0};
+// These are starting values; tune them to the mechanical linkage if needed.
+// A negative closed angle is mapped to a pulse below the configured zero pulse.
+const int16_t SERVO_CLOSED_ANGLES[] = {-10, -10, -10};
 const int16_t SERVO_OPEN_ANGLES[] = {90, 90, 90};
 char buf[40];
 uint8_t len = 0;
