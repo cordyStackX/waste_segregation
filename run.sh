@@ -104,6 +104,10 @@ case "$cmd" in
     fi
     (
       cd flutter
+      # Flutter's Android build leaves Gradle daemons resident after it exits.
+      # Stop them on success or failure so the build does not keep several GB
+      # of memory allocated for a later build.
+      trap './android/gradlew --stop >/dev/null 2>&1 || true' EXIT
       flutter pub get
       flutter build apk --release -t lib/main.dart
     )

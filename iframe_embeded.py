@@ -640,6 +640,7 @@ def health():
     })
 
 
+@app.route("/app")
 @app.route("/app/")
 def camera_app():
     """Serve the HTML camera UI from the same origin as the inference API."""

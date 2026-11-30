@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -34,6 +35,9 @@ class _IframePageState extends State<IframePage> {
   final _urlField = TextEditingController(text: _configuredAppUrl);
   String? _error;
   int _progress = 0;
+  bool _pageLoaded = false;
+  Offset? _swipeStart;
+  bool _refreshing = false;
   bool get _useSystemBrowser =>
       defaultTargetPlatform == TargetPlatform.linux || kIsWeb;
 
@@ -82,7 +86,10 @@ class _IframePageState extends State<IframePage> {
       setState(() => _error = 'Set APP_URL to your BinThere web app address.');
       return;
     }
-    if (!_useSystemBrowser) await _controller!.loadRequest(uri);
+    if (!_useSystemBrowser) {
+      setState(() => _pageLoaded = true);
+      await _controller!.loadRequest(uri);
+    }
   }
 
   Future<void> _enterUrl() async {
@@ -118,8 +125,7 @@ class _IframePageState extends State<IframePage> {
       setState(() => _error = 'Enter a full http:// or https:// address.');
       return;
     }
-    setState(() => _error = null);
-    await _openInBrowser(uri);
+    await _openUrl(uri);
   }
 
   Future<void> _openEnteredUrl() async {
@@ -130,8 +136,23 @@ class _IframePageState extends State<IframePage> {
       setState(() => _error = 'Enter a full http:// or https:// address.');
       return;
     }
-    setState(() => _error = null);
-    await _openInBrowser(uri);
+    await _openUrl(uri);
+  }
+
+  Future<void> _openUrl(Uri uri) async {
+    setState(() {
+      _error = null;
+      if (!_useSystemBrowser) _pageLoaded = true;
+    });
+    if (_useSystemBrowser) {
+      await _openInBrowser(uri);
+      return;
+    }
+    try {
+      await _controller!.loadRequest(uri);
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    }
   }
 
   Future<void> _openInBrowser(Uri uri) async {
@@ -143,6 +164,31 @@ class _IframePageState extends State<IframePage> {
     }
   }
 
+  void _onPointerDown(PointerDownEvent event) {
+    _swipeStart = event.position;
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    final start = _swipeStart;
+    _swipeStart = null;
+    if (start == null) return;
+
+    final delta = event.position - start;
+    if (delta.dy < -90 && delta.dy.abs() > delta.dx.abs() * 1.4) {
+      _refreshPage();
+    }
+  }
+
+  Future<void> _refreshPage() async {
+    if (_refreshing || !_pageLoaded || _controller == null) return;
+    setState(() => _refreshing = true);
+    try {
+      await _controller!.reload();
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
   @override
   void dispose() {
     _urlField.dispose();
@@ -151,33 +197,28 @@ class _IframePageState extends State<IframePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('BinThere'),
-      actions: [
-        if (!_useSystemBrowser)
-          IconButton(
-            onPressed: _enterUrl,
-            tooltip: 'Enter web app address',
-            icon: const Icon(Icons.link),
-          ),
-        if (!_useSystemBrowser)
-          IconButton(
-            onPressed: _controller?.reload,
-            tooltip: 'Reload',
-            icon: const Icon(Icons.refresh),
-          ),
-      ],
-      bottom: !_useSystemBrowser && _progress < 100
-          ? PreferredSize(
-              preferredSize: const Size.fromHeight(2),
-              child: LinearProgressIndicator(value: _progress / 100),
-            )
-          : null,
-    ),
     body: _useSystemBrowser
         ? _browserSetup()
+        : !_pageLoaded
+        ? _connectSetup()
         : _error == null
-        ? WebViewWidget(controller: _controller!)
+        ? Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _onPointerDown,
+            onPointerUp: _onPointerUp,
+            onPointerCancel: (_) => _swipeStart = null,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                WebViewWidget(controller: _controller!),
+                if (_refreshing || _progress < 100)
+                  const Align(
+                    alignment: Alignment.topCenter,
+                    child: LinearProgressIndicator(minHeight: 2),
+                  ),
+              ],
+            ),
+          )
         : Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -216,8 +257,10 @@ class _IframePageState extends State<IframePage> {
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Enter the server address shared by your team. The app will open in your browser.',
+            Text(
+              _useSystemBrowser
+                  ? 'Enter the server address shared by your team. The page will open in your browser.'
+                  : 'Enter the server address shared by your team. The page will stay inside this app.',
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
@@ -242,12 +285,18 @@ class _IframePageState extends State<IframePage> {
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: _openEnteredUrl,
-              icon: const Icon(Icons.open_in_browser),
-              label: const Text('Open BinThere'),
+              icon: Icon(
+                _useSystemBrowser ? Icons.open_in_browser : Icons.link,
+              ),
+              label: Text(
+                _useSystemBrowser ? 'Open BinThere' : 'Connect BinThere',
+              ),
             ),
           ],
         ),
       ),
     ),
   );
+
+  Widget _connectSetup() => _browserSetup();
 }
