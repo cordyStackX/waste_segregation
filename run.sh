@@ -35,7 +35,7 @@ Environment overrides:
   APP_URL=https://host/app/         Web app URL for the Flutter shell
   SERVER_PORT=5000    Python analysis API port
   WASTE_DEVICE=cpu    YOLO inference device (auto-selects CUDA or CPU by default)
-  HTTPS=1             enable HTTPS for the Python API
+  HTTPS=1             enable HTTPS for the Python API (required for camera on phones)
   WASTE_ARDUINO_PORT=/dev/ttyUSB0   Arduino port for `all`
 USAGE
 }
